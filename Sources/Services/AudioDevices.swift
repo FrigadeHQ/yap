@@ -39,25 +39,6 @@ enum AudioDevices {
         guard let id = defaultInputDeviceID() else { return nil }
         return name(for: id)
     }
-
-    /// nil when no device with that UID is connected.
-    static func deviceID(forUID uid: String) -> AudioDeviceID? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var cfUID = uid as CFString
-        var deviceID = AudioDeviceID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        let status = withUnsafePointer(to: &cfUID) { qualifier in
-            AudioObjectGetPropertyData(
-                AudioObjectID(kAudioObjectSystemObject), &address,
-                UInt32(MemoryLayout<CFString>.size), qualifier, &size, &deviceID
-            )
-        }
-        return status == noErr && deviceID != kAudioObjectUnknown ? deviceID : nil
-    }
 }
 
 /// Observes changes to the system default input device (e.g. AirPods connecting).
