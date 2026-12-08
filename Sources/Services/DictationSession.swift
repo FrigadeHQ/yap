@@ -22,6 +22,12 @@ final class DictationSession: DictationSessioning {
     /// take effect on the next press with no restart.
     var contextualStrings: () -> [String] = { [] }
 
+    /// The UID of the microphone to record from; nil for the system default input.
+    var inputDeviceUID: () -> String? {
+        get { capture.inputDeviceUID }
+        set { capture.inputDeviceUID = newValue }
+    }
+
     /// The locale the on-device transcriber will actually run, resolved from the
     /// user's locale. `.unsupported` means no on-device model covers it. We stop
     /// there rather than fall back to anything that would leave the device.

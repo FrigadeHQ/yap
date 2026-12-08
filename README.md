@@ -70,7 +70,7 @@ So Yap ships no model at all. It's roughly three thousand lines of native Swift 
 - Local transcript history with search, copy, and delete
 - Live waveform and partial transcript while you speak
 - Press escape twice to discard a dictation in progress
-- Follows your system default microphone, including when it changes mid-session
+- Records from the first connected microphone in an order you set in Settings, and falls back to the next one when it disconnects mid-session
 - Optional launch at login, off by default
 - Lives in the menu bar, the Dock, both, or neither — hide either icon from Settings and run on the shortcut alone
 - No account, no network calls, no telemetry

@@ -7,6 +7,10 @@ final class AudioCaptureService {
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
     /// Called on the audio thread with a normalized 0...1 level.
     var onLevel: ((Float) -> Void)?
+    /// The UID of the microphone to record from; nil records from the system
+    /// default input. Read on every (re)start, so when the microphone goes away
+    /// mid-dictation the rebuilt engine picks the next one.
+    var inputDeviceUID: () -> String? = { nil }
 
     private var engine = AVAudioEngine()
     private(set) var isRunning = false
@@ -33,6 +37,8 @@ final class AudioCaptureService {
         removeConfigObserver()
         engine.stop()
         engine = AVAudioEngine()
+        // Before the observer, so switching the device can't trigger a rebuild.
+        selectInputDevice()
 
         addConfigObserver()
 
@@ -75,6 +81,26 @@ final class AudioCaptureService {
         // first dictation. Drop the engine so the input unit is deallocated and
         // the device released; start() builds a fresh one for the next take.
         engine = AVAudioEngine()
+    }
+
+    /// Points the input node at the chosen microphone before anything reads its
+    /// format. Without a choice, or when that device is gone, the engine stays on
+    /// the system default input.
+    private func selectInputDevice() {
+        guard let uid = inputDeviceUID(),
+              let device = AudioDevices.deviceID(forUID: uid),
+              device != AudioDevices.defaultInputDeviceID(),
+              let unit = engine.inputNode.audioUnit
+        else { return }
+
+        var deviceID = device
+        let status = AudioUnitSetProperty(
+            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+            &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        if status != noErr {
+            NSLog("Yap: could not select input device \(uid) (\(status)), using the system default")
+        }
     }
 
     private func installTap() {
