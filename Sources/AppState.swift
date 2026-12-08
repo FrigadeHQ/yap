@@ -12,8 +12,15 @@ final class AppState {
     let permissions = PermissionsManager()
     let launchAtLogin = LaunchAtLoginService()
     let vocabulary = VocabularyStore()
+    let microphones = MicrophoneOrder()
 
+    /// The system default input, used when none of the microphones in the order is connected.
     var currentInputName: String?
+
+    /// The microphone a dictation records from.
+    var inputName: String? {
+        microphones.current?.name ?? currentInputName
+    }
     var soundsEnabled: Bool {
         didSet { UserDefaults.standard.set(soundsEnabled, forKey: "soundsEnabled") }
     }
@@ -126,10 +133,11 @@ final class AppState {
             cleaner: cleanup,
             cleanupEnabled: { [weak self] in self?.cleanupEnabled ?? false },
             vocabulary: { [weak self] in self?.vocabulary.terms ?? [] },
-            deviceName: { [weak self] in self?.currentInputName }
+            deviceName: { [weak self] in self?.inputName }
         )
 
         dictation.contextualStrings = { [weak self] in self?.vocabulary.terms ?? [] }
+        dictation.inputDeviceUID = { [weak self] in self?.microphones.current?.id }
     }
 
     func bootstrap() {
@@ -186,6 +194,7 @@ final class AppState {
         deviceObserver.start { [weak self] name in
             self?.currentInputName = name
         }
+        microphones.start()
     }
 
     private func applyDockVisibility() {

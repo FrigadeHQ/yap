@@ -70,7 +70,7 @@ So Yap ships no model at all. It's roughly three thousand lines of native Swift 
 - Local transcript history with search, copy, and delete
 - Live waveform and partial transcript while you speak
 - Press escape twice to discard a dictation in progress
-- Follows your system default microphone, including when it changes mid-session
+- Records from the first connected microphone in an order you set in Settings, and falls back to the next one when it disconnects mid-session
 - Optional launch at login, off by default
 - Lives in the menu bar, the Dock, both, or neither — hide either icon from Settings and run on the shortcut alone
 - No account, no network calls, no telemetry
@@ -94,7 +94,7 @@ Accessibility has to be switched on by hand in System Settings. macOS requires t
 
 ## How it works
 
-Audio comes off the default input through `AVAudioEngine` and gets converted to whatever format the analyzer asks for. Capture starts before the speech stack finishes initializing, and buffers recorded in that window are held and flushed once the transcriber attaches, so the first word of a sentence is never clipped.
+Audio comes off the chosen microphone through an `AVCaptureSession`, which opens only that device, as 16 kHz mono, and gets converted to whatever format the analyzer asks for. Capture starts before the speech stack finishes initializing, and buffers recorded in that window are held and flushed once the transcriber attaches, so the first word of a sentence is never clipped.
 
 Transcription runs through `SpeechAnalyzer` with volatile results turned on, which is what gives you the live preview. There is no other path. Older APIs like `SFSpeechRecognizer` can fall back to Apple's servers when a locale has no on-device model, so Yap does not use them. If `SpeechAnalyzer` can't handle your language on device, dictation stops rather than sending your audio anywhere.
 

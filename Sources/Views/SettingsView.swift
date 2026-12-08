@@ -229,23 +229,43 @@ struct SettingsView: View {
     }
 
     private var inputSection: some View {
-        VStack(alignment: .leading, spacing: Theme.s3) {
+        let microphones = app.microphones
+        return VStack(alignment: .leading, spacing: Theme.s3) {
             SectionLabel("Microphone")
-            Card {
-                HStack(spacing: Theme.s3) {
-                    Image(systemName: "waveform")
-                        .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.currentInputName ?? "Default microphone")
-                            .font(.system(size: 13, weight: .medium))
-                        Text("Yap uses your system default input automatically.")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
+            Card(padding: Theme.s2) {
+                VStack(alignment: .leading, spacing: Theme.s2) {
+                    List {
+                        ForEach(microphones.all) { microphone in
+                            MicrophoneRow(
+                                name: microphone.name,
+                                isConnected: microphones.connectedIDs.contains(microphone.id),
+                                isInUse: microphone == microphones.current,
+                                onRemove: { microphones.remove(microphone.id) }
+                            )
+                            .frame(height: Self.microphoneRowHeight)
+                            .listRowInsets(EdgeInsets(top: 0, leading: Theme.s3, bottom: 0, trailing: Theme.s3))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        }
+                        .onMove { microphones.move(fromOffsets: $0, toOffset: $1) }
                     }
-                    Spacer()
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .scrollDisabled(true)
+                    .frame(height: CGFloat(microphones.all.count) * Self.microphoneRowHeight)
+
+                    Text(microphones.current == nil
+                        ? "Yap uses your system default input, \(app.currentInputName ?? "none connected")."
+                        : "Yap records from the topmost connected microphone. Drag to reorder.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .padding(.horizontal, Theme.s3)
+                        .padding(.bottom, Theme.s1)
                 }
             }
         }
     }
+
+    private static let microphoneRowHeight: CGFloat = 30
 
     // Shown only when something is missing. Tapping it reopens onboarding, which
     // is where permissions are actually granted, so Settings stays uncluttered
@@ -290,6 +310,39 @@ struct SettingsView: View {
             Spacer()
             Text("MIT licensed")
                 .font(.system(size: 11)).foregroundStyle(.tertiary)
+        }
+    }
+}
+
+private struct MicrophoneRow: View {
+    let name: String
+    let isConnected: Bool
+    let isInUse: Bool
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.s3) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+            Text(name)
+                .font(.system(size: 13, weight: isInUse ? .medium : .regular))
+                .foregroundStyle(isConnected ? .primary : .tertiary)
+                .lineLimit(1)
+            Spacer(minLength: Theme.s3)
+            if isInUse {
+                Text("In use")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.success)
+            } else if !isConnected {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Forget this microphone")
+            }
         }
     }
 }
