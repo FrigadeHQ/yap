@@ -8,8 +8,15 @@ final class FakeSession: DictationSessioning {
     var textToReturn = "hello world"
     var startCalled = 0
     var stopCalled = 0
+    /// Lets a test keep `start()` in flight.
+    var whileStarting: (() async -> Void)?
+    var startError: Error?
 
-    func start() async throws { startCalled += 1 }
+    func start() async throws {
+        startCalled += 1
+        await whileStarting?()
+        if let startError { throw startError }
+    }
     func stop() async throws -> String { stopCalled += 1; return textToReturn }
 }
 
@@ -299,5 +306,208 @@ struct RecordingCoordinatorTests {
         await coordinator.toggle()
 
         #expect(injector.delivered == ["padded text"])
+    }
+
+    @Test func holdRecordsUntilReleasedThenInsertsOnce() async {
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let coordinator = makeCoordinator(session: session, injector: injector)
+
+        await coordinator.beginHold()
+        #expect(coordinator.state == .recording)
+        #expect(injector.delivered.isEmpty)
+
+        await coordinator.endHold()
+        #expect(coordinator.state == .idle)
+        #expect(session.stopCalled == 1)
+        #expect(injector.delivered == ["hello world"])
+    }
+
+    @Test func releasingAfterCancelInsertsNothingAndStartsNothing() async {
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let history = FakeHistory()
+        let coordinator = makeCoordinator(session: session, injector: injector, history: history)
+
+        await coordinator.beginHold()
+        coordinator.handleEscape()
+        coordinator.handleEscape()
+        // handleEscape spawns the cancel, so let it settle.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(coordinator.state == .idle)
+
+        await coordinator.endHold()
+
+        #expect(coordinator.state == .idle)
+        #expect(session.startCalled == 1)
+        #expect(session.stopCalled == 1)
+        #expect(injector.delivered.isEmpty)
+        #expect(history.saved.isEmpty)
+    }
+
+    @Test func releasingAfterOneEscapeStillInserts() async {
+        let injector = FakeInjector()
+        let coordinator = makeCoordinator(injector: injector)
+
+        await coordinator.beginHold()
+        coordinator.handleEscape()
+        await coordinator.endHold()
+
+        #expect(coordinator.state == .idle)
+        #expect(injector.delivered == ["hello world"])
+    }
+
+    @Test func releasingAfterConfirmingInTheHUDDoesNotInsertTwice() async {
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let hud = FakeHUD()
+        let coordinator = makeCoordinator(session: session, injector: injector, hud: hud)
+
+        await coordinator.beginHold()
+        hud.onConfirm?()
+        // onConfirm spawns the stop, so let it settle.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(injector.delivered == ["hello world"])
+
+        await coordinator.endHold()
+
+        #expect(coordinator.state == .idle)
+        #expect(session.startCalled == 1)
+        #expect(injector.delivered == ["hello world"])
+    }
+
+    @Test func holdLeavesAToggledRecordingRunning() async {
+        let session = FakeSession()
+        let coordinator = makeCoordinator(session: session)
+
+        await coordinator.toggle()
+        await coordinator.beginHold()
+        await coordinator.endHold()
+
+        #expect(coordinator.state == .recording)
+        #expect(session.startCalled == 1)
+        #expect(session.stopCalled == 0)
+    }
+
+    @Test func releasingWhileStartingStopsOnceTheStartFinishes() async {
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let (gate, opener) = AsyncStream<Void>.makeStream()
+        session.whileStarting = { for await _ in gate {} }
+        let coordinator = makeCoordinator(session: session, injector: injector)
+
+        let holding = Task { await coordinator.beginHold() }
+        while session.startCalled == 0 { await Task.yield() }
+        await coordinator.endHold()
+        #expect(session.stopCalled == 0)
+
+        opener.finish()
+        await holding.value
+
+        #expect(coordinator.state == .idle)
+        #expect(session.stopCalled == 1)
+        #expect(injector.delivered == ["hello world"])
+    }
+
+    @Test func tapKeepsTheRecordingItsPressStartedUntilTheNextTap() async {
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let coordinator = makeCoordinator(session: session, injector: injector)
+
+        await coordinator.beginHold()
+        await coordinator.tap()
+        #expect(coordinator.state == .recording)
+        #expect(session.stopCalled == 0)
+
+        await coordinator.beginHold()
+        await coordinator.tap()
+        #expect(coordinator.state == .idle)
+        #expect(session.startCalled == 1)
+        #expect(injector.delivered == ["hello world"])
+    }
+
+    @Test func tapWithoutAPressToggles() async {
+        let injector = FakeInjector()
+        let coordinator = makeCoordinator(injector: injector)
+
+        await coordinator.tap()
+        #expect(coordinator.state == .recording)
+
+        await coordinator.tap()
+        #expect(injector.delivered == ["hello world"])
+    }
+
+    @Test func abortDiscardsOnlyWhatThePressStarted() async {
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let coordinator = makeCoordinator(session: session, injector: injector)
+
+        await coordinator.beginHold()
+        await coordinator.abortHold()
+        #expect(coordinator.state == .idle)
+        #expect(injector.delivered.isEmpty)
+
+        await coordinator.toggle()
+        await coordinator.beginHold()
+        await coordinator.abortHold()
+        #expect(coordinator.state == .recording)
+    }
+
+    @Test func toggleDuringAnAbortStartsAfresh() async {
+        // The shortcut includes the trigger key: its press starts a recording,
+        // the next key aborts it, and then the shortcut itself arrives.
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let (gate, opener) = AsyncStream<Void>.makeStream()
+        session.whileStarting = { for await _ in gate {} }
+        let coordinator = makeCoordinator(session: session, injector: injector)
+
+        let holding = Task { await coordinator.beginHold() }
+        while session.startCalled == 0 { await Task.yield() }
+        await coordinator.abortHold()
+        await coordinator.toggle()
+
+        opener.finish()
+        await holding.value
+
+        #expect(coordinator.state == .recording)
+        #expect(session.startCalled == 2)
+        #expect(session.stopCalled == 1)
+        #expect(injector.delivered.isEmpty)
+    }
+
+    @Test func tapDoesNotRetryAStartThatFailedOnPress() async {
+        let session = FakeSession()
+        session.startError = TranscriptionError.unsupportedLocale
+        let coordinator = makeCoordinator(session: session)
+
+        await coordinator.beginHold()
+        await coordinator.tap()
+        #expect(session.startCalled == 1)
+
+        await coordinator.beginHold()
+        await coordinator.tap()
+        #expect(session.startCalled == 2)
+        #expect(coordinator.state == .idle)
+    }
+
+    @Test func abortWhileStartingDiscardsOnceTheStartFinishes() async {
+        let session = FakeSession()
+        let injector = FakeInjector()
+        let (gate, opener) = AsyncStream<Void>.makeStream()
+        session.whileStarting = { for await _ in gate {} }
+        let coordinator = makeCoordinator(session: session, injector: injector)
+
+        let holding = Task { await coordinator.beginHold() }
+        while session.startCalled == 0 { await Task.yield() }
+        await coordinator.abortHold()
+        #expect(session.stopCalled == 0)
+
+        opener.finish()
+        await holding.value
+
+        #expect(coordinator.state == .idle)
+        #expect(session.stopCalled == 1)
+        #expect(injector.delivered.isEmpty)
     }
 }

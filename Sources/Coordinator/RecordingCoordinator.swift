@@ -24,6 +24,15 @@ final class RecordingCoordinator {
 
     private var startedAt: Date?
 
+    /// Tracks a recording that a held key owns, so letting go never stops one
+    /// that was started some other way, or that has already ended.
+    private enum Hold {
+        case none, starting, failed, active, releasedWhileStarting, aborted
+    }
+
+    private var hold: Hold = .none
+    private var toggleAfterAbort = false
+
     private var cancelArmed = false
     private var cancelArmTask: Task<Void, Never>?
     private let cancelArmWindow: Duration = .milliseconds(2500)
@@ -61,6 +70,7 @@ final class RecordingCoordinator {
     func cancel() async {
         guard state == .recording else { return }
         disarmCancel()
+        if hold != .aborted { hold = .none }
         state = .transcribing
         sounds.playStop()
         hud.hide(after: 0)
@@ -95,12 +105,92 @@ final class RecordingCoordinator {
     }
 
     func toggle() async {
+        // The shortcut can include the trigger key, whose press is still being
+        // discarded when the rest of it arrives. Let that finish first.
+        if hold == .aborted {
+            toggleAfterAbort = true
+            return
+        }
+
         switch state {
         case .idle:
             await startRecording()
         case .recording:
             await stopRecording()
         case .transcribing, .inserting:
+            break
+        }
+    }
+
+    func beginHold() async {
+        guard state == .idle else { return }
+        hold = .starting
+        await startRecording()
+
+        switch hold {
+        case .starting:
+            hold = state == .recording ? .active : .failed
+        case .releasedWhileStarting:
+            hold = .none
+            if state == .recording { await stopRecording() }
+        case .aborted:
+            await finishAbort()
+        case .none, .failed, .active:
+            break
+        }
+    }
+
+    /// A press that turned out to be a tap: hands-free from here on if it just
+    /// started a recording, otherwise a plain toggle.
+    func tap() async {
+        switch hold {
+        case .starting, .active:
+            hold = .none
+        case .failed:
+            // The press already tried and failed; don't try again on release.
+            hold = .none
+        case .none:
+            await toggle()
+        case .releasedWhileStarting, .aborted:
+            break
+        }
+    }
+
+    /// The key was only a modifier for another key, so drop what it started.
+    func abortHold() async {
+        switch hold {
+        case .starting:
+            hold = .aborted
+        case .active:
+            hold = .aborted
+            await finishAbort()
+        case .failed:
+            hold = .none
+        case .none, .releasedWhileStarting, .aborted:
+            break
+        }
+    }
+
+    private func finishAbort() async {
+        await cancel()
+        hold = .none
+        if toggleAfterAbort {
+            toggleAfterAbort = false
+            await toggle()
+        }
+    }
+
+    func endHold() async {
+        switch hold {
+        case .starting:
+            // Stopping a session that is still starting loses what was said, so
+            // leave it to beginHold to stop once the start has finished.
+            hold = .releasedWhileStarting
+        case .active:
+            await stopRecording()
+        case .failed:
+            hold = .none
+        case .none, .releasedWhileStarting, .aborted:
             break
         }
     }
@@ -126,6 +216,7 @@ final class RecordingCoordinator {
 
     private func stopRecording() async {
         disarmCancel()
+        hold = .none
         state = .transcribing
         sounds.playStop()
         hud.setPhase(.transcribing)

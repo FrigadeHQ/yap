@@ -65,6 +65,14 @@ final class ModifierHotkeyMonitor {
     }
     var onTap: (() -> Void)?
 
+    /// Reports the press right away, then what it turned out to be: a tap, a
+    /// hold, or an abort when it was only a modifier for another key. Off, only
+    /// taps are reported.
+    var pushToTalkEnabled = false
+    var onPress: (() -> Void)?
+    var onHoldEnd: (() -> Void)?
+    var onAbort: (() -> Void)?
+
     /// Longer than this and it was a hold, not a tap.
     private let maximumTapDuration: TimeInterval = 0.6
 
@@ -73,17 +81,24 @@ final class ModifierHotkeyMonitor {
     private var usedInCombination = false
     private var pressedAt: Date?
 
+    /// With push-to-talk on, a press at least this long is a hold.
+    private let holdThreshold: TimeInterval = 0.5
+    /// Set while a reported press is undecided or held. Event time, not the
+    /// clock: starting the microphone can keep the main thread from seeing the
+    /// release until later.
+    private var pressBeganAt: TimeInterval?
+
     func start() {
         stop()
 
         // Global monitors observe other apps; local ones cover Yap's own windows.
         addGlobal(matching: .flagsChanged) { [weak self] event in self?.handleFlags(event) }
-        addGlobal(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.usedInCombination = true
+        addGlobal(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.handleOtherInput(event)
         }
         addLocal(matching: .flagsChanged) { [weak self] event in self?.handleFlags(event) }
-        addLocal(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.usedInCombination = true
+        addLocal(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.handleOtherInput(event)
         }
     }
 
@@ -114,22 +129,58 @@ final class ModifierHotkeyMonitor {
         isHolding = false
         usedInCombination = false
         pressedAt = nil
+        if pressBeganAt != nil {
+            pressBeganAt = nil
+            onHoldEnd?()
+        }
     }
 
-    private func handleFlags(_ event: NSEvent) {
+    func handleOtherInput(_ event: NSEvent) {
+        usedInCombination = true
+        if let began = pressBeganAt, event.timestamp - began < holdThreshold {
+            pressBeganAt = nil
+            onAbort?()
+        }
+    }
+
+    func handleFlags(_ event: NSEvent) {
         guard let keyCode = trigger.keyCode, let flag = trigger.flag else { return }
 
         guard event.keyCode == keyCode else {
             // A different modifier moved while ours was held — that's a combo.
-            if isHolding { usedInCombination = true }
+            if isHolding { handleOtherInput(event) }
+            return
+        }
+
+        // Letting go always settles a reported press, whatever else was pressed
+        // meanwhile: Escape to cancel, say.
+        if let began = pressBeganAt {
+            pressBeganAt = nil
+            reset()
+            if event.timestamp - began < holdThreshold { onTap?() } else { onHoldEnd?() }
             return
         }
 
         let isDown = event.modifierFlags.contains(flag)
         if isDown {
+            // The flag covers both sides, so with the other Shift still down
+            // this is our key coming up, not a new press.
+            if pushToTalkEnabled, isHolding {
+                reset()
+                return
+            }
+
             isHolding = true
             usedInCombination = false
             pressedAt = Date()
+            // The low bits have one per physical key, so they also catch the
+            // same modifier held on the other side.
+            let isAlone = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == flag
+                && (event.modifierFlags.rawValue & 0x207F).nonzeroBitCount <= 1
+            if pushToTalkEnabled, isAlone, NSEvent.pressedMouseButtons == 0 {
+                pressBeganAt = event.timestamp
+                onPress?()
+            }
             return
         }
 
