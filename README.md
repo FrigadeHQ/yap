@@ -65,7 +65,7 @@ So Yap ships no model at all. It's roughly three thousand lines of native Swift 
 ## Features
 
 - On-device transcription through Apple's Speech framework
-- Global shortcut, fully rebindable, with optional single-modifier triggers like right shift
+- Global shortcut, fully rebindable, with optional single-modifier triggers like right shift, tapped or held as push-to-talk
 - Pastes straight into the focused field of whatever app you were in
 - Local transcript history with search, copy, and delete
 - Live waveform and partial transcript while you speak

@@ -125,6 +125,15 @@ struct SettingsView: View {
 
                     Divider().overlay(Theme.hairline).padding(.horizontal, Theme.s3)
 
+                    SettingsToggleRow(
+                        title: "Push-to-talk",
+                        subtitle: "Hold the modifier key to dictate, release to insert. A quick tap still toggles.",
+                        isOn: $app.pushToTalkEnabled
+                    )
+                    .disabled(app.modifierTrigger == .none)
+
+                    Divider().overlay(Theme.hairline).padding(.horizontal, Theme.s3)
+
                     HStack(spacing: Theme.s3) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Function-row key").font(.system(size: 13, weight: .medium))

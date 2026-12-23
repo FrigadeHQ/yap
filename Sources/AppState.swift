@@ -34,6 +34,13 @@ final class AppState {
         }
     }
 
+    var pushToTalkEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(pushToTalkEnabled, forKey: "pushToTalkEnabled")
+            modifierHotkeys.pushToTalkEnabled = pushToTalkEnabled
+        }
+    }
+
     var functionKeyTrigger: FunctionKeyTrigger {
         didSet {
             UserDefaults.standard.set(functionKeyTrigger.rawValue, forKey: "functionKeyTrigger")
@@ -100,6 +107,7 @@ final class AppState {
         modifierTrigger = ModifierTrigger(
             rawValue: UserDefaults.standard.string(forKey: "modifierTrigger") ?? ""
         ) ?? .none
+        pushToTalkEnabled = (UserDefaults.standard.object(forKey: "pushToTalkEnabled") as? Bool) ?? false
         functionKeyTrigger = FunctionKeyTrigger(
             rawValue: UserDefaults.standard.string(forKey: "functionKeyTrigger") ?? ""
         ) ?? .none
@@ -149,9 +157,22 @@ final class AppState {
 
         modifierHotkeys.onTap = { [weak self] in
             guard let self else { return }
-            Task { await self.coordinator.toggle() }
+            Task { await self.coordinator.tap() }
+        }
+        modifierHotkeys.onPress = { [weak self] in
+            guard let self else { return }
+            Task { await self.coordinator.beginHold() }
+        }
+        modifierHotkeys.onHoldEnd = { [weak self] in
+            guard let self else { return }
+            Task { await self.coordinator.endHold() }
+        }
+        modifierHotkeys.onAbort = { [weak self] in
+            guard let self else { return }
+            Task { await self.coordinator.abortHold() }
         }
         modifierHotkeys.trigger = modifierTrigger
+        modifierHotkeys.pushToTalkEnabled = pushToTalkEnabled
         modifierHotkeys.start()
 
         functionKeys.onTap = { [weak self] in
